@@ -96,7 +96,17 @@ void free_game(game_t *game) {
 
 /* Task 3 */
 void print_board(game_t *game, FILE *fp) {
-  // TODO: Implement this function.
+  if (fp == NULL) {
+    fprintf(stderr, "Error: Could not print board to file.\n");
+    exit(1);
+  }
+  for (int i = 0; i < game->num_rows; ++i) {
+    if (game->board[i] == NULL) {
+      fprintf(stderr, "Error: Empty board row.\n");
+      exit(1);
+    }
+    fprintf(fp, "%s", game->board[i]);
+  }
   return;
 }
 
