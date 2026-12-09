@@ -23,13 +23,74 @@ static void update_head(game_t *game, unsigned int snum);
 
 /* Task 1 */
 game_t *create_default_game() {
-  // TODO: Implement this function.
-  return NULL;
+  game_t *default_game;
+
+  char top_bottom_row[30] = "####################\n";
+  char second_row[30] = "# d>D    *         #\n";
+  char middle_row[30] = "#                  #\n";
+
+  default_game = malloc(sizeof(game_t));
+  if (default_game == NULL) {
+    fprintf(stderr, "Out of memory.\n");
+    exit(1);
+  }
+
+  default_game->num_rows = 18;
+  default_game->num_snakes = 1;
+
+  default_game->snakes = malloc(sizeof(snake_t));
+  if (default_game->snakes == NULL) {
+    fprintf(stderr, "Out of memory.\n");
+    exit(1);
+  }
+  snake_t *snake = default_game->snakes;
+
+  snake->head_row = 2;
+  snake->head_col = 4;
+  snake->tail_row = 2;
+  snake->tail_col = 2;
+  snake->live = true;
+
+  default_game->board = malloc(18 * sizeof(char*));
+  if (default_game->board == NULL) {
+    free_game(default_game);
+    fprintf(stderr, "Out of memory.\n");
+    exit(1);
+  }
+  char **board = default_game->board;
+
+  for (int i = 0; i < 18; ++i) {
+    board[i] = NULL;
+    board[i] = malloc(25 * sizeof(char));
+    if (board[i] == NULL) {
+      free_game(default_game);
+      fprintf(stderr, "Out of memory.\n");
+      exit(1);
+    }
+    if (i == 0 || i == 17)
+      strcpy(board[i], top_bottom_row);
+    else if (i == 2)
+      strcpy(board[i], second_row);
+    else
+      strcpy(board[i], middle_row);
+  }
+
+  return default_game;
 }
 
 /* Task 2 */
 void free_game(game_t *game) {
-  // TODO: Implement this function.
+  if (game->snakes != NULL)
+    free(game->snakes);
+  if (game->board != NULL) {
+    for (int i = 0; i < game->num_rows; ++i) {
+      if (game->board[i] == NULL)
+        continue;
+      free(game->board[i]);
+    }
+    free(game->board);
+  }
+  free(game);
   return;
 }
 
