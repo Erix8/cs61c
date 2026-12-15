@@ -1,4 +1,6 @@
 #include <stdbool.h>
+#include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,7 +15,7 @@ int greater_than_forty_two(int x) { return x > 42; }
 
 bool is_vowel(char c) {
   char *vowels = "aeiouAEIOU";
-  for (int i = 0; i < strlen(vowels); i++) {
+  for (size_t i = 0; i < strlen(vowels); i++) {
     if (c == vowels[i]) {
       return true;
     }
@@ -96,39 +98,99 @@ bool test_is_vowel() {
 
 /* Task 4.1 */
 
-bool test_is_tail() {
-  // TODO: Implement this function.
+/* Check both membership and rejection across every value representable by char. */
+static bool check_character_set(const char *name, bool (*predicate)(char),
+                                const char *members) {
+  for (int value = CHAR_MIN; value <= CHAR_MAX; ++value) {
+    char c = (char)value;
+    /* strchr also finds a string's terminating NUL, which is not a member. */
+    bool expected = c != '\0' && strchr(members, c) != NULL;
+    char message[80];
+    snprintf(message, sizeof message, "%s(character %d)", name, value);
+    if (!assert_equals_bool(message, expected, predicate(c)))
+      return false;
+  }
   return true;
 }
 
-bool test_is_head() {
-  // TODO: Implement this function.
+/* Only the documented input characters have defined conversion results. */
+static bool check_character_mapping(const char *name, char (*convert)(char),
+                                    const char *inputs, const char *outputs) {
+  for (size_t i = 0; inputs[i] != '\0'; ++i) {
+    char message[80];
+    snprintf(message, sizeof message, "%s('%c')", name, inputs[i]);
+    if (!assert_equals_char(message, outputs[i], convert(inputs[i])))
+      return false;
+  }
   return true;
 }
 
-bool test_is_snake() {
-  // TODO: Implement this function.
+static bool check_coordinate_step(const char *name,
+                                  unsigned int (*step)(unsigned int, char),
+                                  const char *increases, const char *decreases) {
+  const unsigned int positions[] = {0, 1, 17, UINT_MAX - 1, UINT_MAX};
+
+  for (size_t i = 0; i < sizeof positions / sizeof *positions; ++i) {
+    for (int value = CHAR_MIN; value <= CHAR_MAX; ++value) {
+      char c = (char)value;
+      bool increase = c != '\0' && strchr(increases, c) != NULL;
+      bool decrease = c != '\0' && strchr(decreases, c) != NULL;
+      unsigned int expected = positions[i];
+      int expected_error = 0;
+
+      if ((increase && positions[i] == UINT_MAX) ||
+          (decrease && positions[i] == 0)) {
+        /* game.c rejects overflow/underflow and preserves the coordinate. */
+        expected_error = ERANGE;
+      } else if (increase) {
+        expected = positions[i] + 1;
+      } else if (decrease) {
+        expected = positions[i] - 1;
+      }
+
+      errno = 0;
+      unsigned int actual = step(positions[i], c);
+      int actual_error = errno;
+      char message[100];
+      snprintf(message, sizeof message, "%s(%u, character %d)", name,
+               positions[i], value);
+      if (!assert_equals_unsigned_int(message, expected, actual))
+        return false;
+      snprintf(message, sizeof message, "%s(%u, character %d) errno", name,
+               positions[i], value);
+      if (!assert_equals_int(message, expected_error, actual_error))
+        return false;
+    }
+  }
   return true;
 }
 
-bool test_body_to_tail() {
-  // TODO: Implement this function.
-  return true;
+bool test_is_tail(void) {
+  return check_character_set("is_tail", is_tail, "wasd");
 }
 
-bool test_head_to_body() {
-  // TODO: Implement this function.
-  return true;
+bool test_is_head(void) {
+  return check_character_set("is_head", is_head, "WASDx");
 }
 
-bool test_get_next_row() {
-  // TODO: Implement this function.
-  return true;
+bool test_is_snake(void) {
+  return check_character_set("is_snake", is_snake, "wasd^<v>WASDx");
 }
 
-bool test_get_next_col() {
-  // TODO: Implement this function.
-  return true;
+bool test_body_to_tail(void) {
+  return check_character_mapping("body_to_tail", body_to_tail, "^<v>", "wasd");
+}
+
+bool test_head_to_body(void) {
+  return check_character_mapping("head_to_body", head_to_body, "WASD", "^<v>");
+}
+
+bool test_get_next_row(void) {
+  return check_coordinate_step("get_next_row", get_next_row, "vsS", "^wW");
+}
+
+bool test_get_next_col(void) {
+  return check_coordinate_step("get_next_col", get_next_col, ">dD", "<aA");
 }
 
 bool test_customs() {
@@ -171,11 +233,11 @@ bool test_customs() {
   return true;
 }
 
-int main(int argc, char *argv[]) {
+int main(void) {
   init_colors();
 
   if (!test_and_print("custom", test_customs)) {
-    return 0;
+    return 1;
   }
 
   return 0;
