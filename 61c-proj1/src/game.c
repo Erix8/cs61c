@@ -142,8 +142,7 @@ static void set_board_at(game_t *game, unsigned int row, unsigned int col, char 
   Returns false otherwise.
 */
 static bool is_tail(char c) {
-  // TODO: Implement this function.
-  return true;
+  return c == 'w' || c == 'a' || c == 's' || c == 'd';
 }
 
 /*
@@ -152,8 +151,7 @@ static bool is_tail(char c) {
   Returns false otherwise.
 */
 static bool is_head(char c) {
-  // TODO: Implement this function.
-  return true;
+  return c == 'W' || c == 'A' || c == 'S' || c == 'D' || c == 'x';
 }
 
 /*
@@ -161,8 +159,8 @@ static bool is_head(char c) {
   The snake consists of these characters: "wasd^<v>WASDx"
 */
 static bool is_snake(char c) {
-  // TODO: Implement this function.
-  return true;
+  bool is_body = c == 'v' || c == '^' || c == '>' || c == '<';
+  return is_head(c) || is_tail(c) || is_body;
 }
 
 /*
@@ -171,7 +169,13 @@ static bool is_snake(char c) {
   tail ("wasd").
 */
 static char body_to_tail(char c) {
-  // TODO: Implement this function.
+  switch(c) {
+    case '^': return 'w';
+    case '<': return 'a';
+    case 'v': return 's';
+    case '>': return 'd';
+  }
+  // Not body: undefined.
   return '?';
 }
 
@@ -181,7 +185,13 @@ static char body_to_tail(char c) {
   body ("^<v>").
 */
 static char head_to_body(char c) {
-  // TODO: Implement this function.
+  switch(c) {
+    case 'W': return '^';
+    case 'A': return '<';
+    case 'S': return 'v';
+    case 'D': return '>';
+  }
+  // Not head: undefined.
   return '?';
 }
 
@@ -191,7 +201,10 @@ static char head_to_body(char c) {
   Returns cur_row otherwise.
 */
 static unsigned int get_next_row(unsigned int cur_row, char c) {
-  // TODO: Implement this function.
+  if (c == 'v' || c == 's' || c == 'S')
+    return cur_row + 1;
+  if (c == '^' || c == 'w' || c == 'W')
+    return cur_row - 1;
   return cur_row;
 }
 
@@ -201,7 +214,10 @@ static unsigned int get_next_row(unsigned int cur_row, char c) {
   Returns cur_col otherwise.
 */
 static unsigned int get_next_col(unsigned int cur_col, char c) {
-  // TODO: Implement this function.
+  if (c == '>' || c == 'd' || c == 'D')
+    return cur_col + 1;
+  if (c == '<' || c == 'a' || c == 'A')
+    return cur_col - 1;
   return cur_col;
 }
 
@@ -213,8 +229,24 @@ static unsigned int get_next_col(unsigned int cur_col, char c) {
   This function should not modify anything.
 */
 static char next_square(game_t *game, unsigned int snum) {
-  // TODO: Implement this function.
-  return '?';
+  snake_t* s;
+  if (snum >= game->num_snakes) {
+    fprintf(stderr, "Error: No snake %d in the game.\n", snum);
+    exit(1);
+  }
+
+  unsigned int head_row, head_col;
+  s = &game->snakes[snum];
+  head_row = s->head_row;
+  head_col = s->head_col;
+  
+  char shead;
+  unsigned int next_row, next_col;
+  shead = get_board_at(game, head_row, head_col);
+  next_row = get_next_row(head_row, shead);
+  next_col = get_next_col(head_col, shead);
+
+  return get_board_at(game, next_row, next_col);
 }
 
 /*
@@ -229,7 +261,30 @@ static char next_square(game_t *game, unsigned int snum) {
   Note that this function ignores food, walls, and snake bodies when moving the head.
 */
 static void update_head(game_t *game, unsigned int snum) {
-  // TODO: Implement this function.
+  snake_t *s;
+  if (snum >= game->num_snakes) {
+    fprintf(stderr, "Error: No snake %d in the game.\n", snum);
+    exit(1);
+  }
+
+  // Current head pos.
+  unsigned int head_row, head_col;
+  s = &game->snakes[snum];
+  head_row = s->head_row;
+  head_col = s->head_col;
+
+  // Next head pos.
+  char shead;
+  unsigned int next_row, next_col;
+  shead = get_board_at(game, head_row, head_col);
+  next_row = get_next_row(head_row, shead);
+  next_col = get_next_col(head_col, shead);
+
+  set_board_at(game, head_row, head_col, head_to_body(shead));
+  set_board_at(game, next_row, next_col, shead);
+  s->head_row = next_row;
+  s->head_col = next_col;
+
   return;
 }
 
@@ -244,13 +299,55 @@ static void update_head(game_t *game, unsigned int snum) {
   ...in the snake struct: update the row and col of the tail
 */
 static void update_tail(game_t *game, unsigned int snum) {
-  // TODO: Implement this function.
+  snake_t *s;
+  if (snum >= game->num_snakes) {
+    fprintf(stderr, "Error: No snake %d in the game.\n", snum);
+    exit(1);
+  }
+
+  // Current tail pos.
+  unsigned int tail_row, tail_col;
+  s = &game->snakes[snum];
+  tail_row = s->tail_row;
+  tail_col = s->tail_col;
+
+  // Next tail pos.
+  char stail, next_tail;
+  unsigned int next_row, next_col;
+  stail = get_board_at(game, tail_row, tail_col);
+  next_row = get_next_row(tail_row, stail);
+  next_col = get_next_col(tail_col, stail);
+  next_tail = get_board_at(game, next_row, next_col);
+
+  set_board_at(game, tail_row, tail_col, ' ');
+  set_board_at(game, next_row, next_col, body_to_tail(next_tail));
+  s->tail_row = next_row;
+  s->tail_col = next_col;
+
   return;
 }
 
 /* Task 4.5 */
 void update_game(game_t *game, int (*add_food)(game_t *game)) {
-  // TODO: Implement this function.
+  for (unsigned int i = 0; i < game->num_snakes; ++i) {
+    snake_t *s = &game->snakes[i];
+
+    if (!s->live)
+      continue;
+    
+    char next = next_square(game, i);
+    if (next == '#' || is_snake(next)) {
+      set_board_at(game, s->head_row, s->head_col, 'x');
+      s->live = false;
+    } else if (next == '*') {
+      update_head(game, i);
+      add_food(game);
+    } else {
+      update_head(game, i);
+      update_tail(game, i);
+    }
+  }
+
   return;
 }
 
