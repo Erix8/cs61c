@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
+#include <errno.h>
+#include <stdint.h>
 
 #include "snake_utils.h"
 
@@ -357,19 +359,62 @@ void update_game(game_t *game, int (*add_food)(game_t *game)) {
 /* Task 5.1 */
 char *read_line(FILE *fp) {
   char buf[256];
-  char *s = NULL;
+  char *line = NULL;
+  size_t length = 0;
+  size_t capacity = 0;
 
-  if (fgets(buf, 255, fp) != NULL)
-  {
-    s = malloc(strlen(buf) + 1);
-    if (s == NULL) {
-      fprintf(stderr, "Out of memory.\n");
+  errno = 0;
+
+  if (fgets(buf, sizeof(buf), fp) != NULL) {
+    size_t chunk_length = strlen(buf);
+
+    if (chunk_length > SIZE_MAX - length - 1) {
+      free(line);
+      errno = ENOMEM;
       return NULL;
     }
-    strcpy(s, buf);
+
+    size_t needed = length + chunk_length + 1;
+    if (needed > capacity) {
+      size_t new_capacity = capacity == 0 ? sizeof buf : capacity;
+
+      while (new_capacity < needed) {
+        if (new_capacity > SIZE_MAX / 2) {
+          new_capacity = needed;
+          break;
+        }
+        new_capacity *= 2;
+      }
+
+      char *new_line = realloc(line, new_capacity);
+      if (new_line == NULL) {
+        free(line);
+        errno = ENOMEM;
+        return NULL;
+      }
+
+      line = new_line;
+      capacity = new_capacity;
+    }
+
+    strcpy(line + length, buf);
+    length += chunk_length;
+    if (length > 0 && line[length - 1] == '\n') {
+      errno = 0;
+      return line;
+    }
   }
 
-  return s;
+  // I/O read error.
+  if (ferror(fp)) {
+    free(line);
+    errno = EIO;
+    return NULL;
+  }
+
+  // Normal EOF.
+  errno = 0;
+  return line;
 }
 
 /* Task 5.2 */
@@ -399,15 +444,17 @@ game_t *load_board(FILE *fp) {
     game->board = new_board;
 
     game->board[game->num_rows] = line;
-    if (game->board[game->num_rows] == NULL) {
-      fprintf(stderr, "Out of memory.\n");
-      free_game(game);
-      return NULL;
-    }
     game->num_rows += 1;
 
     line = read_line(fp);
   }
+
+  if (errno != 0) {
+    perror("read_line");
+    free_game(game);
+    return NULL;
+  }
+
   return game;
 }
 
