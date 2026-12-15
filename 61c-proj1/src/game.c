@@ -26,23 +26,24 @@ static void update_head(game_t *game, unsigned int snum);
 game_t *create_default_game() {
   game_t *default_game;
 
-  char top_bottom_row[30] = "####################\n";
-  char second_row[30] = "# d>D    *         #\n";
-  char middle_row[30] = "#                  #\n";
+  char top_bottom_row[22] = "####################\n";
+  char second_row[22] = "# d>D    *         #\n";
+  char middle_row[22] = "#                  #\n";
 
   default_game = malloc(sizeof(game_t));
   if (default_game == NULL) {
     fprintf(stderr, "Out of memory.\n");
-    exit(1);
+    return NULL;
   }
 
-  default_game->num_rows = 18;
-  default_game->num_snakes = 1;
+  default_game->num_rows = 0;
+  default_game->num_snakes = 0;
 
   default_game->snakes = malloc(sizeof(snake_t));
   if (default_game->snakes == NULL) {
+    free(default_game);
     fprintf(stderr, "Out of memory.\n");
-    exit(1);
+    return NULL;
   }
   snake_t *snake = default_game->snakes;
 
@@ -52,21 +53,22 @@ game_t *create_default_game() {
   snake->tail_col = 2;
   snake->live = true;
 
+  default_game->num_snakes = 1;
+
   default_game->board = malloc(18 * sizeof(char*));
   if (default_game->board == NULL) {
     free_game(default_game);
     fprintf(stderr, "Out of memory.\n");
-    exit(1);
+    return NULL;
   }
   char **board = default_game->board;
 
   for (int i = 0; i < 18; ++i) {
-    board[i] = NULL;
-    board[i] = malloc(25 * sizeof(char));
+    board[i] = malloc(22 * sizeof(char));
     if (board[i] == NULL) {
       free_game(default_game);
       fprintf(stderr, "Out of memory.\n");
-      exit(1);
+      return NULL;
     }
     if (i == 0 || i == 17)
       strcpy(board[i], top_bottom_row);
@@ -74,6 +76,7 @@ game_t *create_default_game() {
       strcpy(board[i], second_row);
     else
       strcpy(board[i], middle_row);
+    default_game->num_rows += 1;
   }
 
   return default_game;
@@ -83,14 +86,13 @@ game_t *create_default_game() {
 void free_game(game_t *game) {
   if (game->snakes != NULL)
     free(game->snakes);
+
   if (game->board != NULL) {
-    for (int i = 0; i < game->num_rows; ++i) {
-      if (game->board[i] == NULL)
-        continue;
+    for (int i = 0; i < game->num_rows; ++i)
       free(game->board[i]);
-    }
     free(game->board);
   }
+
   free(game);
   return;
 }
