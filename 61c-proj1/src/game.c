@@ -353,14 +353,60 @@ void update_game(game_t *game, int (*add_food)(game_t *game)) {
 
 /* Task 5.1 */
 char *read_line(FILE *fp) {
-  // TODO: Implement this function.
-  return NULL;
+  char buf[256];
+  char *s = NULL;
+
+  if (fgets(buf, 255, fp) != NULL)
+  {
+    s = malloc(strlen(buf) + 1);
+    if (s == NULL) {
+      fprintf(stderr, "Out of memory.\n");
+      return NULL;
+    }
+    strcpy(s, buf);
+  }
+
+  return s;
 }
 
 /* Task 5.2 */
 game_t *load_board(FILE *fp) {
-  // TODO: Implement this function.
-  return NULL;
+  game_t* game = malloc(sizeof(game_t));
+  if (game == NULL) {
+    fprintf(stderr, "Out of memory.\n");
+    return NULL;
+  }
+
+  game->board = NULL;
+  game->num_rows = 0;
+  game->num_snakes = 0;
+  game->snakes = NULL;
+
+  char* line = read_line(fp);
+  while(line != NULL) {
+    size_t new_count = game->num_rows + 1;
+
+    game->board = realloc(game->board, new_count * sizeof(char*));
+    if (game->board == NULL) {
+      fprintf(stderr, "Out of memory.\n");
+      free_game(game);
+      return NULL;
+    }
+
+    game->board[game->num_rows] = malloc(strlen(line) + 1);
+    if (game->board[game->num_rows] == NULL) {
+      fprintf(stderr, "Out of memory.\n");
+      free_game(game);
+      return NULL;
+    }
+
+    strcpy(game->board[game->num_rows], line);
+    game->num_rows += 1;
+    free(line);
+
+    line = read_line(fp);
+  }
+  return game;
 }
 
 /*
