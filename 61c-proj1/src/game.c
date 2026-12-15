@@ -24,120 +24,208 @@ static char next_square(game_t *game, unsigned int snum);
 static void update_tail(game_t *game, unsigned int snum);
 static void update_head(game_t *game, unsigned int snum);
 
+/*
+ * Error contract (without changing game.h): public operations clear errno on
+ * success and set it on failure. Pointer functions return NULL, character
+ * functions return '\0', and void functions return early. EOF is not an error.
+ * Helpers propagate errors without printing or exiting. free_game preserves errno.
+ * initialize_snakes borrows game: failure leaves it unchanged and caller-owned.
+ */
+static bool game_error(int error) {
+  errno = error;
+  return false;
+}
+
+/* Geometric growth, with checked arithmetic and no ownership change on failure. */
+static void *reserve_array(void *array, size_t needed, size_t *capacity, size_t size) {
+  if (needed <= *capacity)
+    return array;
+
+  size_t limit = SIZE_MAX / size;
+  if (needed > limit) {
+    game_error(EOVERFLOW);
+    return NULL;
+  }
+
+  size_t next = *capacity == 0 ? 1 : *capacity;
+  while (next < needed) {
+    if (next > limit / 2) {
+      next = needed;
+      break;
+    }
+    next *= 2;
+  }
+
+  void *replacement = realloc(array, next * size);
+  if (replacement == NULL) {
+    game_error(ENOMEM);
+    return NULL;
+  }
+  *capacity = next;
+  errno = 0;
+  return replacement;
+}
+
+static game_t *new_game(void) {
+  game_t *game = malloc(sizeof *game);
+  if (game == NULL) {
+    game_error(ENOMEM);
+    return NULL;
+  }
+  *game = (game_t){0};
+  errno = 0;
+  return game;
+}
+
+static bool valid_cell(game_t *game, unsigned int row, unsigned int col) {
+  if (game == NULL || game->board == NULL || row >= game->num_rows ||
+      game->board[row] == NULL)
+    return game_error(EINVAL);
+  if (col >= strcspn(game->board[row], "\n"))
+    return game_error(ERANGE);
+  return true;
+}
+
+static snake_t *get_snake(game_t *game, unsigned int snum) {
+  if (game == NULL || game->snakes == NULL || snum >= game->num_snakes) {
+    game_error(EINVAL);
+    return NULL;
+  }
+  return &game->snakes[snum];
+}
+
+static bool next_position(game_t *game, unsigned int row, unsigned int col,
+                         unsigned int *next_row, unsigned int *next_col) {
+  if (!valid_cell(game, row, col))
+    return false;
+  char c = game->board[row][col];
+  if (strchr("wasd^<v>WASD", c) == NULL)
+    return game_error(EINVAL);
+  *next_row = get_next_row(row, c);
+  if (errno != 0)
+    return false;
+  *next_col = get_next_col(col, c);
+  if (errno != 0)
+    return false;
+  return valid_cell(game, *next_row, *next_col);
+}
+
 /* Task 1 */
 game_t *create_default_game() {
-  game_t *default_game;
-
-  char top_bottom_row[22] = "####################\n";
-  char second_row[22] = "# d>D    *         #\n";
-  char middle_row[22] = "#                  #\n";
-
-  default_game = malloc(sizeof(game_t));
-  if (default_game == NULL) {
-    fprintf(stderr, "Out of memory.\n");
+  const char *top_bottom_row = "####################\n";
+  const char *second_row = "# d>D    *         #\n";
+  const char *middle_row = "#                  #\n";
+  errno = 0;
+  game_t *game = new_game();
+  if (game == NULL)
     return NULL;
+
+  game->snakes = malloc(sizeof *game->snakes);
+  if (game->snakes == NULL)
+    goto out_of_memory;
+  *game->snakes = (snake_t){.tail_row = 2, .tail_col = 2,
+                           .head_row = 2, .head_col = 4, .live = true};
+  game->num_snakes = 1;
+
+  game->board = malloc(18 * sizeof *game->board);
+  if (game->board == NULL)
+    goto out_of_memory;
+
+  for (unsigned int i = 0; i < 18; ++i) {
+    const char *row = i == 0 || i == 17 ? top_bottom_row :
+                      i == 2 ? second_row : middle_row;
+    game->board[i] = malloc(strlen(row) + 1);
+    if (game->board[i] == NULL)
+      goto out_of_memory;
+    strcpy(game->board[i], row);
+    ++game->num_rows;
   }
+  errno = 0;
+  return game;
 
-  default_game->num_rows = 0;
-  default_game->num_snakes = 0;
-
-  default_game->snakes = malloc(sizeof(snake_t));
-  if (default_game->snakes == NULL) {
-    free(default_game);
-    fprintf(stderr, "Out of memory.\n");
-    return NULL;
-  }
-  snake_t *snake = default_game->snakes;
-
-  snake->head_row = 2;
-  snake->head_col = 4;
-  snake->tail_row = 2;
-  snake->tail_col = 2;
-  snake->live = true;
-
-  default_game->num_snakes = 1;
-
-  default_game->board = malloc(18 * sizeof(char*));
-  if (default_game->board == NULL) {
-    free_game(default_game);
-    fprintf(stderr, "Out of memory.\n");
-    return NULL;
-  }
-  char **board = default_game->board;
-
-  for (int i = 0; i < 18; ++i) {
-    board[i] = malloc(22 * sizeof(char));
-    if (board[i] == NULL) {
-      free_game(default_game);
-      fprintf(stderr, "Out of memory.\n");
-      return NULL;
-    }
-    if (i == 0 || i == 17)
-      strcpy(board[i], top_bottom_row);
-    else if (i == 2)
-      strcpy(board[i], second_row);
-    else
-      strcpy(board[i], middle_row);
-    default_game->num_rows += 1;
-  }
-
-  return default_game;
+out_of_memory:
+  game_error(ENOMEM);
+  free_game(game);
+  return NULL;
 }
 
 /* Task 2 */
 void free_game(game_t *game) {
-  if (game->snakes != NULL)
-    free(game->snakes);
-
+  if (game == NULL)
+    return;
+  int error = errno;
+  free(game->snakes);
   if (game->board != NULL) {
-    for (int i = 0; i < game->num_rows; ++i)
+    for (unsigned int i = 0; i < game->num_rows; ++i)
       free(game->board[i]);
     free(game->board);
   }
-
   free(game);
-  return;
+  errno = error;
 }
 
 /* Task 3 */
 void print_board(game_t *game, FILE *fp) {
-  if (fp == NULL) {
-    fprintf(stderr, "Error: Could not print board to file.\n");
-    exit(1);
+  errno = 0;
+  if (game == NULL || fp == NULL || (game->num_rows != 0 && game->board == NULL)) {
+    game_error(EINVAL);
+    return;
   }
-  for (int i = 0; i < game->num_rows; ++i) {
+  for (unsigned int i = 0; i < game->num_rows; ++i) {
     if (game->board[i] == NULL) {
-      fprintf(stderr, "Error: Empty board row.\n");
-      exit(1);
+      game_error(EINVAL);
+      return;
     }
-    fprintf(fp, "%s", game->board[i]);
+    if (fputs(game->board[i], fp) == EOF) {
+      game_error(errno == 0 ? EIO : errno);
+      return;
+    }
   }
-  return;
+  errno = 0;
 }
 
-/*
-  Saves the current game into filename. Does not modify the game object.
-  (already implemented for you).
-*/
+/* Saves the current game into filename. Does not modify the game object. */
 void save_board(game_t *game, char *filename) {
+  errno = 0;
+  if (game == NULL || filename == NULL) {
+    game_error(EINVAL);
+    return;
+  }
   FILE *f = fopen(filename, "w");
+  if (f == NULL) {
+    game_error(errno == 0 ? EIO : errno);
+    return;
+  }
   print_board(game, f);
-  fclose(f);
+  int error = errno;
+  if (fclose(f) == EOF && error == 0)
+    error = errno == 0 ? EIO : errno;
+  errno = error;
 }
 
 /* Task 4.1 */
 
-/*
-  Helper function to get a character from the board
-  (already implemented for you).
-*/
-char get_board_at(game_t *game, unsigned int row, unsigned int col) { return game->board[row][col]; }
+/* Helper function to get a character from the board. */
+char get_board_at(game_t *game, unsigned int row, unsigned int col) {
+  errno = 0;
+  if (game == NULL || game->board == NULL || row >= game->num_rows ||
+      game->board[row] == NULL) {
+    game_error(EINVAL);
+    return '\0';
+  }
+  /* Reading the string terminator is allowed by the existing interface. */
+  if (col > strlen(game->board[row])) {
+    game_error(ERANGE);
+    return '\0';
+  }
+  return game->board[row][col];
+}
 
-/*
-  Helper function to set a character on the board
-  (already implemented for you).
-*/
+/* Helper function to set a character on the board. */
 static void set_board_at(game_t *game, unsigned int row, unsigned int col, char ch) {
+  errno = 0;
+  if (!valid_cell(game, row, col))
+    return;
   game->board[row][col] = ch;
 }
 
@@ -206,10 +294,20 @@ static char head_to_body(char c) {
   Returns cur_row otherwise.
 */
 static unsigned int get_next_row(unsigned int cur_row, char c) {
-  if (c == 'v' || c == 's' || c == 'S')
+  if (c == 'v' || c == 's' || c == 'S') {
+    if (cur_row == UINT_MAX) {
+      game_error(ERANGE);
+      return cur_row;
+    }
     return cur_row + 1;
-  if (c == '^' || c == 'w' || c == 'W')
+  }
+  if (c == '^' || c == 'w' || c == 'W') {
+    if (cur_row == 0) {
+      game_error(ERANGE);
+      return cur_row;
+    }
     return cur_row - 1;
+  }
   return cur_row;
 }
 
@@ -219,10 +317,20 @@ static unsigned int get_next_row(unsigned int cur_row, char c) {
   Returns cur_col otherwise.
 */
 static unsigned int get_next_col(unsigned int cur_col, char c) {
-  if (c == '>' || c == 'd' || c == 'D')
+  if (c == '>' || c == 'd' || c == 'D') {
+    if (cur_col == UINT_MAX) {
+      game_error(ERANGE);
+      return cur_col;
+    }
     return cur_col + 1;
-  if (c == '<' || c == 'a' || c == 'A')
+  }
+  if (c == '<' || c == 'a' || c == 'A') {
+    if (cur_col == 0) {
+      game_error(ERANGE);
+      return cur_col;
+    }
     return cur_col - 1;
+  }
   return cur_col;
 }
 
@@ -234,24 +342,18 @@ static unsigned int get_next_col(unsigned int cur_col, char c) {
   This function should not modify anything.
 */
 static char next_square(game_t *game, unsigned int snum) {
-  snake_t* s;
-  if (snum >= game->num_snakes) {
-    fprintf(stderr, "Error: No snake %d in the game.\n", snum);
-    exit(1);
-  }
-
-  unsigned int head_row, head_col;
-  s = &game->snakes[snum];
-  head_row = s->head_row;
-  head_col = s->head_col;
-  
-  char shead;
+  errno = 0;
+  snake_t *s = get_snake(game, snum);
+  if (s == NULL)
+    return '\0';
   unsigned int next_row, next_col;
-  shead = get_board_at(game, head_row, head_col);
-  next_row = get_next_row(head_row, shead);
-  next_col = get_next_col(head_col, shead);
-
-  return get_board_at(game, next_row, next_col);
+  if (!next_position(game, s->head_row, s->head_col, &next_row, &next_col))
+    return '\0';
+  if (head_to_body(game->board[s->head_row][s->head_col]) == '?') {
+    game_error(EINVAL);
+    return '\0';
+  }
+  return game->board[next_row][next_col];
 }
 
 /*
@@ -266,27 +368,21 @@ static char next_square(game_t *game, unsigned int snum) {
   Note that this function ignores food, walls, and snake bodies when moving the head.
 */
 static void update_head(game_t *game, unsigned int snum) {
-  snake_t *s;
-  if (snum >= game->num_snakes) {
-    fprintf(stderr, "Error: No snake %d in the game.\n", snum);
-    exit(1);
-  }
-
-  // Current head pos.
-  unsigned int head_row, head_col;
-  s = &game->snakes[snum];
-  head_row = s->head_row;
-  head_col = s->head_col;
-
-  // Next head pos.
-  char shead;
+  errno = 0;
+  snake_t *s = get_snake(game, snum);
+  if (s == NULL)
+    return;
   unsigned int next_row, next_col;
-  shead = get_board_at(game, head_row, head_col);
-  next_row = get_next_row(head_row, shead);
-  next_col = get_next_col(head_col, shead);
-
-  set_board_at(game, head_row, head_col, head_to_body(shead));
-  set_board_at(game, next_row, next_col, shead);
+  if (!next_position(game, s->head_row, s->head_col, &next_row, &next_col))
+    return;
+  char head = game->board[s->head_row][s->head_col];
+  char body = head_to_body(head);
+  if (body == '?') {
+    game_error(EINVAL);
+    return;
+  }
+  game->board[s->head_row][s->head_col] = body;
+  game->board[next_row][next_col] = head;
   s->head_row = next_row;
   s->head_col = next_col;
 
@@ -304,28 +400,20 @@ static void update_head(game_t *game, unsigned int snum) {
   ...in the snake struct: update the row and col of the tail
 */
 static void update_tail(game_t *game, unsigned int snum) {
-  snake_t *s;
-  if (snum >= game->num_snakes) {
-    fprintf(stderr, "Error: No snake %d in the game.\n", snum);
-    exit(1);
-  }
-
-  // Current tail pos.
-  unsigned int tail_row, tail_col;
-  s = &game->snakes[snum];
-  tail_row = s->tail_row;
-  tail_col = s->tail_col;
-
-  // Next tail pos.
-  char stail, next_tail;
+  errno = 0;
+  snake_t *s = get_snake(game, snum);
+  if (s == NULL)
+    return;
   unsigned int next_row, next_col;
-  stail = get_board_at(game, tail_row, tail_col);
-  next_row = get_next_row(tail_row, stail);
-  next_col = get_next_col(tail_col, stail);
-  next_tail = get_board_at(game, next_row, next_col);
-
-  set_board_at(game, tail_row, tail_col, ' ');
-  set_board_at(game, next_row, next_col, body_to_tail(next_tail));
+  if (!next_position(game, s->tail_row, s->tail_col, &next_row, &next_col))
+    return;
+  char tail = body_to_tail(game->board[next_row][next_col]);
+  if (!is_tail(game->board[s->tail_row][s->tail_col]) || tail == '?') {
+    game_error(EINVAL);
+    return;
+  }
+  game->board[s->tail_row][s->tail_col] = ' ';
+  game->board[next_row][next_col] = tail;
   s->tail_row = next_row;
   s->tail_col = next_col;
 
@@ -334,23 +422,40 @@ static void update_tail(game_t *game, unsigned int snum) {
 
 /* Task 4.5 */
 void update_game(game_t *game, int (*add_food)(game_t *game)) {
+  errno = 0;
+  if (game == NULL || (game->num_snakes != 0 && game->snakes == NULL)) {
+    game_error(EINVAL);
+    return;
+  }
   for (unsigned int i = 0; i < game->num_snakes; ++i) {
     snake_t *s = &game->snakes[i];
 
     if (!s->live)
       continue;
-    
+
     char next = next_square(game, i);
+    if (errno != 0)
+      return;
     if (next == '#' || is_snake(next)) {
       set_board_at(game, s->head_row, s->head_col, 'x');
       s->live = false;
     } else if (next == '*') {
+      if (add_food == NULL) {
+        game_error(EINVAL);
+        return;
+      }
       update_head(game, i);
+      if (errno != 0)
+        return;
       add_food(game);
     } else {
       update_head(game, i);
+      if (errno != 0)
+        return;
       update_tail(game, i);
     }
+    if (errno != 0)
+      return;
   }
 
   return;
@@ -364,40 +469,30 @@ char *read_line(FILE *fp) {
   size_t capacity = 0;
 
   errno = 0;
+  if (fp == NULL) {
+    game_error(EINVAL);
+    return NULL;
+  }
 
-  if (fgets(buf, sizeof(buf), fp) != NULL) {
+  while (fgets(buf, sizeof buf, fp) != NULL) {
+    if (ferror(fp)) {
+      game_error(errno == 0 ? EIO : errno);
+      goto fail;
+    }
     size_t chunk_length = strlen(buf);
 
     if (chunk_length > SIZE_MAX - length - 1) {
-      free(line);
-      errno = ENOMEM;
-      return NULL;
+      game_error(EOVERFLOW);
+      goto fail;
     }
 
     size_t needed = length + chunk_length + 1;
-    if (needed > capacity) {
-      size_t new_capacity = capacity == 0 ? sizeof buf : capacity;
+    char *new_line = reserve_array(line, needed, &capacity, sizeof *line);
+    if (new_line == NULL)
+      goto fail;
+    line = new_line;
 
-      while (new_capacity < needed) {
-        if (new_capacity > SIZE_MAX / 2) {
-          new_capacity = needed;
-          break;
-        }
-        new_capacity *= 2;
-      }
-
-      char *new_line = realloc(line, new_capacity);
-      if (new_line == NULL) {
-        free(line);
-        errno = ENOMEM;
-        return NULL;
-      }
-
-      line = new_line;
-      capacity = new_capacity;
-    }
-
-    strcpy(line + length, buf);
+    memcpy(line + length, buf, chunk_length + 1);
     length += chunk_length;
     if (length > 0 && line[length - 1] == '\n') {
       errno = 0;
@@ -407,55 +502,116 @@ char *read_line(FILE *fp) {
 
   // I/O read error.
   if (ferror(fp)) {
-    free(line);
-    errno = EIO;
-    return NULL;
+    game_error(errno == 0 ? EIO : errno);
+    goto fail;
   }
 
   // Normal EOF.
   errno = 0;
   return line;
+
+fail: {
+    int error = errno;
+    free(line);
+    errno = error;
+    return NULL;
+  }
 }
 
 /* Task 5.2 */
 game_t *load_board(FILE *fp) {
-  game_t* game = malloc(sizeof(game_t));
-  if (game == NULL) {
-    fprintf(stderr, "Out of memory.\n");
+  errno = 0;
+  if (fp == NULL) {
+    game_error(EINVAL);
     return NULL;
   }
+  game_t *game = new_game();
+  if (game == NULL)
+    return NULL;
+  size_t capacity = 0;
+  char *line = NULL;
 
-  game->board = NULL;
-  game->num_rows = 0;
-  game->num_snakes = 0;
-  game->snakes = NULL;
-
-  char* line = read_line(fp);
-  while(line != NULL) {
-    size_t new_count = game->num_rows + 1;
-
-    char **new_board = realloc(game->board, new_count * sizeof(char*));
-    if (new_board == NULL) {
-      fprintf(stderr, "Out of memory.\n");
-      free(line);
-      free_game(game);
-      return NULL;
+  while ((line = read_line(fp)) != NULL) {
+    if (game->num_rows == UINT_MAX || strlen(line) > UINT_MAX) {
+      game_error(EOVERFLOW);
+      goto fail;
     }
+    size_t new_count = (size_t)game->num_rows + 1;
+    char **new_board = reserve_array(game->board, new_count, &capacity,
+                                     sizeof *game->board);
+    if (new_board == NULL)
+      goto fail;
     game->board = new_board;
-
     game->board[game->num_rows] = line;
-    game->num_rows += 1;
-
-    line = read_line(fp);
+    ++game->num_rows;
+    line = NULL;  /* Ownership has moved to game. */
   }
+  if (errno != 0)
+    goto fail;
+  return game;
 
-  if (errno != 0) {
-    perror("read_line");
+fail: {
+    int error = errno;
+    free(line);
     free_game(game);
+    errno = error;
     return NULL;
   }
+}
 
-  return game;
+/* Cache row widths so tracing a long snake does not repeatedly call strlen. */
+static bool board_lengths(game_t *game, size_t **lengths, size_t *cells) {
+  *lengths = NULL;
+  *cells = 0;
+  if (game == NULL || (game->num_rows != 0 && game->board == NULL))
+    return game_error(EINVAL);
+  if (game->num_rows == 0)
+    return true;
+  size_t capacity = 0;
+  *lengths = reserve_array(NULL, game->num_rows, &capacity, sizeof **lengths);
+  if (*lengths == NULL)
+    return false;
+
+  for (unsigned int i = 0; i < game->num_rows; ++i) {
+    if (game->board[i] == NULL)
+      return game_error(EINVAL);
+    size_t length = strlen(game->board[i]);
+    if (length > UINT_MAX || length > SIZE_MAX - *cells)
+      return game_error(EOVERFLOW);
+    if (length != 0 && game->board[i][length - 1] == '\n')
+      --length;
+    (*lengths)[i] = length;
+    *cells += length;
+  }
+  return true;
+}
+
+static bool trace_head(game_t *game, snake_t *snake, const size_t *lengths,
+                      size_t cells) {
+  unsigned int row = snake->tail_row;
+  unsigned int col = snake->tail_col;
+  for (size_t steps = 0; steps < cells; ++steps) {
+    if (row >= game->num_rows || col >= lengths[row])
+      return game_error(ERANGE);
+    char c = game->board[row][col];
+    if (steps != 0 && is_head(c)) {
+      snake->head_row = row;
+      snake->head_col = col;
+      snake->live = c != 'x';
+      return true;
+    }
+    if (steps == 0 ? !is_tail(c) : body_to_tail(c) == '?')
+      return game_error(EINVAL);
+    row = get_next_row(row, c);
+    if (errno != 0)
+      return false;
+    col = get_next_col(col, c);
+    if (errno != 0)
+      return false;
+    if (row >= game->num_rows || col >= lengths[row])
+      return game_error(ERANGE);
+  }
+  return game_error(ELOOP);
 }
 
 /*
@@ -467,53 +623,77 @@ game_t *load_board(FILE *fp) {
   fill in the head row and col in the struct.
 */
 static void find_head(game_t *game, unsigned int snum) {
-  snake_t *snake = &game->snakes[snum];
-  unsigned int row, col;
-  row = snake->tail_row;
-  col = snake->tail_col;
-  char c = get_board_at(game, row, col);
-
-  while(!is_head(c)) {
-    row = get_next_row(row, c);
-    col = get_next_col(col, c);
-    c = get_board_at(game, row, col);
+  errno = 0;
+  snake_t *snake = get_snake(game, snum);
+  if (snake == NULL)
+    return;
+  size_t *lengths = NULL;
+  size_t cells = 0;
+  if (board_lengths(game, &lengths, &cells)) {
+    snake_t result = {.tail_row = snake->tail_row, .tail_col = snake->tail_col};
+    if (trace_head(game, &result, lengths, cells)) {
+      snake->head_row = result.head_row;
+      snake->head_col = result.head_col;
+    }
   }
-  snake->head_row = row;
-  snake->head_col = col;
-
-  return;
+  int error = errno;
+  free(lengths);
+  errno = error;
 }
 
 /* Task 6.2 */
 game_t *initialize_snakes(game_t *game) {
+  errno = 0;
+  size_t *lengths = NULL;
+  size_t cells = 0;
+  snake_t *snakes = NULL;
+  if (!board_lengths(game, &lengths, &cells))
+    goto fail;
+
+  unsigned int count = 0;
   for (unsigned int i = 0; i < game->num_rows; ++i) {
-    size_t row_len = strlen(game->board[i]);
-    if (row_len > UINT_MAX) {
-      fprintf(stderr, "Board row is too long.\n");
-      return NULL;
-    }
-
-    unsigned int num_col = (unsigned int)row_len;
-    for (unsigned int j = 0; j < num_col; ++j) {
-      if(is_tail(get_board_at(game, i, j))) {
-        size_t new_count = game->num_snakes + 1;
-
-        snake_t *new_snakes = realloc(game->snakes, new_count * sizeof(snake_t));
-        if (new_snakes == NULL) {
-          fprintf(stderr, "Out of memory.\n");
-          return NULL;
+    for (size_t j = 0; j < lengths[i]; ++j) {
+      if (is_tail(game->board[i][j])) {
+        if (count == UINT_MAX) {
+          game_error(EOVERFLOW);
+          goto fail;
         }
-        game->snakes = new_snakes;
-
-        snake_t *next_snake = &game->snakes[game->num_snakes];
-        next_snake->tail_row = i;
-        next_snake->tail_col = j;
-
-        find_head(game, game->num_snakes);
-        next_snake->live = true;
-        game->num_snakes += 1;
+        ++count;
       }
     }
   }
+
+  if (count != 0) {
+    size_t capacity = 0;
+    snakes = reserve_array(NULL, count, &capacity, sizeof *snakes);
+    if (snakes == NULL)
+      goto fail;
+  }
+
+  unsigned int snum = 0;
+  for (unsigned int i = 0; i < game->num_rows; ++i) {
+    for (size_t j = 0; j < lengths[i]; ++j) {
+      if (is_tail(game->board[i][j])) {
+        snakes[snum] = (snake_t){.tail_row = i, .tail_col = (unsigned int)j};
+        if (!trace_head(game, &snakes[snum], lengths, cells))
+          goto fail;
+        ++snum;
+      }
+    }
+  }
+
+  free(game->snakes);
+  game->snakes = snakes;
+  game->num_snakes = count;
+  free(lengths);
+  errno = 0;
   return game;
+
+fail: {
+    int error = errno;
+    free(snakes);
+    free(lengths);
+    errno = error;
+    return NULL;
+  }
 }
