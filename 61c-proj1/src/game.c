@@ -389,23 +389,22 @@ game_t *load_board(FILE *fp) {
   while(line != NULL) {
     size_t new_count = game->num_rows + 1;
 
-    game->board = realloc(game->board, new_count * sizeof(char*));
-    if (game->board == NULL) {
+    char **new_board = realloc(game->board, new_count * sizeof(char*));
+    if (new_board == NULL) {
       fprintf(stderr, "Out of memory.\n");
+      free(line);
       free_game(game);
       return NULL;
     }
+    game->board = new_board;
 
-    game->board[game->num_rows] = malloc(strlen(line) + 1);
+    game->board[game->num_rows] = line;
     if (game->board[game->num_rows] == NULL) {
       fprintf(stderr, "Out of memory.\n");
       free_game(game);
       return NULL;
     }
-
-    strcpy(game->board[game->num_rows], line);
     game->num_rows += 1;
-    free(line);
 
     line = read_line(fp);
   }
