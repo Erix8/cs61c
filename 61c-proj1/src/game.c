@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 
 #include "snake_utils.h"
 
@@ -418,12 +419,53 @@ game_t *load_board(FILE *fp) {
   fill in the head row and col in the struct.
 */
 static void find_head(game_t *game, unsigned int snum) {
-  // TODO: Implement this function.
+  snake_t *snake = &game->snakes[snum];
+  unsigned int row, col;
+  row = snake->tail_row;
+  col = snake->tail_col;
+  char c = get_board_at(game, row, col);
+
+  while(!is_head(c)) {
+    row = get_next_row(row, c);
+    col = get_next_col(col, c);
+    c = get_board_at(game, row, col);
+  }
+  snake->head_row = row;
+  snake->head_col = col;
+
   return;
 }
 
 /* Task 6.2 */
 game_t *initialize_snakes(game_t *game) {
-  // TODO: Implement this function.
-  return NULL;
+  for (unsigned int i = 0; i < game->num_rows; ++i) {
+    size_t row_len = strlen(game->board[i]);
+    if (row_len > UINT_MAX) {
+      fprintf(stderr, "Board row is too long.\n");
+      return NULL;
+    }
+
+    unsigned int num_col = (unsigned int)row_len;
+    for (unsigned int j = 0; j < num_col; ++j) {
+      if(is_tail(get_board_at(game, i, j))) {
+        size_t new_count = game->num_snakes + 1;
+
+        snake_t *new_snakes = realloc(game->snakes, new_count * sizeof(snake_t));
+        if (new_snakes == NULL) {
+          fprintf(stderr, "Out of memory.\n");
+          return NULL;
+        }
+        game->snakes = new_snakes;
+
+        snake_t *next_snake = &game->snakes[game->num_snakes];
+        next_snake->tail_row = i;
+        next_snake->tail_col = j;
+
+        find_head(game, game->num_snakes);
+        next_snake->live = true;
+        game->num_snakes += 1;
+      }
+    }
+  }
+  return game;
 }
